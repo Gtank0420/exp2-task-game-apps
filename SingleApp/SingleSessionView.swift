@@ -69,6 +69,9 @@ struct SingleSessionView: View {
         .onAppear {
             // ゲームの効果音 (この参加者の設定。効果音がない版の記録を再開したときは鳴らさない、single_decisions S55)
             GameSound.shared.prepare(config: controller.config.sound)
+            // 自己実験の S の正解の効果音 (S のときだけ鳴らす。P と本番では nil を渡して鳴らさない)
+            SelfScoreSound.shared.prepare(
+                config: controller.config.selfExperiment.flatMap { $0.condition == .s ? $0.feedback : nil })
             // 記録中は画面を消さない
             UIApplication.shared.isIdleTimerDisabled = true
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -241,9 +244,16 @@ struct SingleSessionView: View {
             (white ? Color.white : Color.black).ignoresSafeArea()
 
         case .problem(let problem):
-            ProblemView(problem: problem) { digit in
-                // 触れた瞬間の時刻を、ここで取る (app_decisions #9)
-                controller.keypadTap(digit: digit, at: SystemClock().now())
+            if controller.selfScore != nil {
+                // 自己実験の S: 得点の枠と正解の演出を足す (SelfScoreViews.swift)。テンキーの押し方は同じ
+                SelfScoreProblemView(controller: controller, problem: problem) { digit in
+                    controller.keypadTap(digit: digit, at: SystemClock().now())
+                }
+            } else {
+                ProblemView(problem: problem) { digit in
+                    // 触れた瞬間の時刻を、ここで取る (app_decisions #9)
+                    controller.keypadTap(digit: digit, at: SystemClock().now())
+                }
             }
 
         case .game(let game):

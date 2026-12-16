@@ -166,6 +166,9 @@ public struct SingleConfig: Codable, Equatable, Sendable {
     public var speech: SpeechGuideConfig? = nil
     /// ゲームの効果音 (2026-11-07 から、設計書11章 #26)。nil なら鳴らさない (2台版と同じ)。前の版の記録も読めるよう省略できる
     public var sound: SingleSoundConfig? = nil
+    /// 自己実験の条件と得点の設定 (2026-12-16 から、SelfExperiment.swift)。本番 (S01〜) と2台版では nil で、
+    /// nil のときは meta.json に書き出さない (本番の出力を変えないため)
+    public var selfExperiment: SelfExperimentConfig? = nil
     /// 開発用モードのときだけ使う。本番では nil
     public var simulatedParticipant: SingleSimulatedConfig?
     public var isDevMode: Bool
@@ -232,9 +235,11 @@ extension SingleConfig {
 
     /// 開発用モードの設定。区間の長さとポップアップの待ち時間 (と quick のときはボタンの待ち時間) 以外は
     /// 本番と同じにし、本番と同じ形式のデータが出るようにする。quick は shortDurations より優先する。
+    /// selfExperiment を渡すと、自己実験の設定 (待ち時間 45〜90 秒など) を土台にする。短縮と超短縮の待ち時間はそれで上書きする
     public static func dev(shortDurations: Bool = true, quick: Bool = false,
-                           simulatedParticipant: SingleSimulatedConfig? = SingleSimulatedConfig()) -> SingleConfig {
-        var config = production
+                           simulatedParticipant: SingleSimulatedConfig? = SingleSimulatedConfig(),
+                           selfExperiment: SelfExperimentConfig? = nil) -> SingleConfig {
+        var config = selfExperiment.map { Self.selfExperiment($0) } ?? production
         config.isDevMode = true
         config.simulatedParticipant = simulatedParticipant
         let durations = quick ? ExperimentConfig.devQuickDurationsMs

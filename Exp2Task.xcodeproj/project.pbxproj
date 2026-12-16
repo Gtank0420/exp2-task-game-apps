@@ -14,11 +14,13 @@
 		15CBF9C602438968AF088D54 /* BIZUDPGothic-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 58B1075B118D1462EDB3D5B0 /* BIZUDPGothic-Regular.ttf */; };
 		164988794D98F382FD21ACD6 /* GuideViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FAD0F06F381460E4E7C3284 /* GuideViews.swift */; };
 		1728A0FA5DB9E5C632427B9D /* ProblemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68EE29D6C65333EDD4558E98 /* ProblemView.swift */; };
+		1EE02D0A47E7D147577175EC /* SelfScoreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66F4C1E80582885643312C2 /* SelfScoreViews.swift */; };
 		1F3C0656412FB9AABC9622DA /* ExperimentCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7B73349186736DD0D8713604 /* ExperimentCore */; };
 		20A7E6D359004EBDE74098A8 /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9CB8C301AADE1D3DD65C71A /* SessionView.swift */; };
 		22F8D207272A8A3B55076B1F /* GameAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CACFF5901B24B2191103970 /* GameAppModel.swift */; };
 		23E7AE757BF9DD4B9517C661 /* TouchObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 923B0A1D175DFF25B3ADDE72 /* TouchObserver.swift */; };
 		268FD7BFAC83EE793044F617 /* GameFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B5324A762BBEECC97D1A09 /* GameFlowUITests.swift */; };
+		293F96865C7D3FC3C24F7540 /* SelfScoreSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1545245DDA09EB6B1DA6AF34 /* SelfScoreSound.swift */; };
 		2960794E738C17527405F890 /* GameSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1410BBE2B1F7B487462ED7 /* GameSound.swift */; };
 		2B5DC409AE5398A8353798FD /* Exp2TaskApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94080E9D49287E079EE65656 /* Exp2TaskApp.swift */; };
 		2FF380547B3129A10B29057D /* SingleHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1EC92EB19D5BCF81083624 /* SingleHomeView.swift */; };
@@ -102,6 +104,7 @@
 /* Begin PBXFileReference section */
 		01680F8D91BD5776681B54B7 /* MotionRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionRecorder.swift; sourceTree = "<group>"; };
 		0637240C21B652FF79821AAA /* guide_single_merge.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = guide_single_merge.png; sourceTree = "<group>"; };
+		1545245DDA09EB6B1DA6AF34 /* SelfScoreSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfScoreSound.swift; sourceTree = "<group>"; };
 		23BB1282D5CCC452F499F86D /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		286BD7D2CF1BA88869CB5D45 /* ExperimentCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ExperimentCore; path = Packages/ExperimentCore; sourceTree = SOURCE_ROOT; };
 		29E490928AAB2AA89B06AEA1 /* GameGuideOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameGuideOverlay.swift; sourceTree = "<group>"; };
@@ -136,6 +139,7 @@
 		BF1EC92EB19D5BCF81083624 /* SingleHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleHomeView.swift; sourceTree = "<group>"; };
 		C1B5324A762BBEECC97D1A09 /* GameFlowUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameFlowUITests.swift; sourceTree = "<group>"; };
 		D41EF0AA6378C95B80FA5DC0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		D66F4C1E80582885643312C2 /* SelfScoreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfScoreViews.swift; sourceTree = "<group>"; };
 		D6726F738DDE5333E3D1C845 /* EndInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndInputView.swift; sourceTree = "<group>"; };
 		D813B59944EA562DDE77E998 /* Exp2Game.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Exp2Game.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA85CBC5937DCB059CE6F2B7 /* Exp2SingleUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = Exp2SingleUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -274,6 +278,8 @@
 				D41EF0AA6378C95B80FA5DC0 /* Assets.xcassets */,
 				696DDF4E9ACF6320E73C5527 /* Exp2SingleApp.swift */,
 				F48759580B447A25D6187358 /* Info.plist */,
+				1545245DDA09EB6B1DA6AF34 /* SelfScoreSound.swift */,
+				D66F4C1E80582885643312C2 /* SelfScoreViews.swift */,
 				7B4F3CCAC6825CA5E9DE0139 /* SingleAppModel.swift */,
 				5A284AAF629AB02F2F5C710D /* SingleGameViews.swift */,
 				BF1EC92EB19D5BCF81083624 /* SingleHomeView.swift */,
@@ -685,6 +691,8 @@
 				164988794D98F382FD21ACD6 /* GuideViews.swift in Sources */,
 				AF7EF8B74F0F4D6073919771 /* HeadphoneMotionRecorder.swift in Sources */,
 				1728A0FA5DB9E5C632427B9D /* ProblemView.swift in Sources */,
+				293F96865C7D3FC3C24F7540 /* SelfScoreSound.swift in Sources */,
+				1EE02D0A47E7D147577175EC /* SelfScoreViews.swift in Sources */,
 				6FA253663A857F4D50AB47E9 /* SingleAppModel.swift in Sources */,
 				AB3016488E3A31A858D62D34 /* SingleGameViews.swift in Sources */,
 				2FF380547B3129A10B29057D /* SingleHomeView.swift in Sources */,

@@ -10,6 +10,8 @@
 // 計算の速さ、ぼんやりする頻度、ポップアップで遊ぶ確率と長さを、人ごとに変える (分析コードで人の間の違いを試すため)。
 // --interrupt-popup: 1人目は、自由区間の最初のポップアップが出て 2.5 秒後に落ち、60 秒後に再開する
 // --interrupt-free-at-ms: 1人目は、自由区間の出題が始まってからこの時間で落ち、60 秒後に再開する
+// --self <条件の列>: 自己実験の形にする (例 --self SPPSSPSP)。1文字ごとに1回 (P か S)、ID は DEV_SELF01〜、
+//   疑似参加者は全回同じ人 (--n は使わない)。S の回の得点は次の回のベストスコアに持ち越す (開発用の中だけで数える)
 // AirPods の記録はない (記録処理だけを動かす。2台版の exp2-simulate と同じ)。
 //
 // --scenario-dir: 筋書き (tools/exp2/single_scenario.py が作る JSON) どおりに動かし、正解のファイル
@@ -35,6 +37,7 @@ struct SingleSimulate {
         var interruptPopup = false
         var interruptFreeAtMs: Int?
         var scenarioDir: String?
+        var selfConditions: [SelfCondition]?
         var args = CommandLine.arguments.dropFirst().makeIterator()
         while let a = args.next() {
             switch a {
@@ -46,12 +49,25 @@ struct SingleSimulate {
             case "--interrupt-popup": interruptPopup = true
             case "--interrupt-free-at-ms": interruptFreeAtMs = Int(args.next() ?? "")
             case "--scenario-dir": scenarioDir = args.next()
+            case "--self":
+                let text = (args.next() ?? "").uppercased()
+                let conditions = text.compactMap { SelfCondition(rawValue: String($0)) }
+                guard !conditions.isEmpty, conditions.count == text.count else { fail("--self には P と S の列を渡してください") }
+                selfConditions = conditions
             default: fail("不明な引数: \(a)")
             }
         }
         guard let outDir else { fail("--out <出力先> を指定してください") }
         if let scenarioDir {
             runScenarios(outDir: outDir, scenarioDir: scenarioDir)
+            return
+        }
+        if let selfConditions {
+            for (i, condition) in selfConditions.enumerated() {
+                run(index: i, outDir: outDir, seed: seed, short: short, quick: quick,
+                    interruptPopup: interruptPopup && i == 0, interruptFreeAtMs: i == 0 ? interruptFreeAtMs : nil,
+                    selfCondition: condition)
+            }
             return
         }
         for i in 0..<n {
@@ -79,12 +95,26 @@ struct SingleSimulate {
 
     @MainActor
     static func run(index i: Int, outDir: String, seed: UInt64, short: Bool, quick: Bool,
-                    interruptPopup: Bool, interruptFreeAtMs: Int?) {
-        let id = String(format: "%@SSIM%02d", SingleSessionStore.devPrefix, i + 1)
-        let config = SingleConfig.dev(shortDurations: short, quick: quick, simulatedParticipant: simulated(index: i, seed: seed))
+                    interruptPopup: Bool, interruptFreeAtMs: Int?, selfCondition: SelfCondition? = nil) {
         let clock = VirtualClock(start: Timestamp(unixMs: baseUnixMs + Int64(i) * 3_600_000,
                                                   monoMs: 50_000_000 + Int64(i) * 1_000_000))
         let store = SingleSessionStore(rootURL: URL(fileURLWithPath: outDir), clock: clock)
+        let id: String
+        let config: SingleConfig
+        if let selfCondition {
+            // 自己実験: 同じ1人 (index 0 の疑似参加者) が回を重ねる。回ごとに振る舞いの種だけを変える
+            id = String(format: "%@SELF%02d", SingleSessionStore.devPrefix, i + 1)
+            var sim = simulated(index: 0, seed: seed)
+            sim.seed = sim.seed &+ UInt64(i)
+            sim.participant.seed = sim.participant.seed &+ UInt64(i)
+            let best = store.selfBestScores(isDevMode: true)
+            config = SingleConfig.dev(shortDurations: short, quick: quick, simulatedParticipant: sim,
+                                      selfExperiment: SelfExperimentConfig(condition: selfCondition, bestAtStart: best.best,
+                                                                           bestSourceIds: best.sourceIds))
+        } else {
+            id = String(format: "%@SSIM%02d", SingleSessionStore.devPrefix, i + 1)
+            config = SingleConfig.dev(shortDurations: short, quick: quick, simulatedParticipant: simulated(index: i, seed: seed))
+        }
         let meta = SingleSessionMeta(participantId: id, handedness: i % 10 == 9 ? .left : .right, config: config,
                                      createdAt: clock.now(), app: AppInfo(version: "simulate", build: "0"),
                                      device: DeviceInfo(model: "virtual-clock", systemName: "macOS",
@@ -142,8 +172,11 @@ struct SingleSimulate {
         }
         let issues = SingleIntegrity.check(folder: store.folderURL(for: id), includeHeadphone: false)
         let sim = config.simulatedParticipant!
-        print(String(format: "%@  rt_median=%4dms  play_p=%.2f  play_max=%3ds  %@", id, sim.participant.rtMedianMs,
-                     sim.playProbability, sim.playMsRange.upperBound / 1000,
+        let selfNote = config.selfExperiment.map { s in
+            "  条件=\(s.condition.rawValue)  始めのベスト=\(s.bestAtStart.focus)/\(s.bestAtStart.free)"
+        } ?? ""
+        print(String(format: "%@  rt_median=%4dms  play_p=%.2f  play_max=%3ds%@  %@", id, sim.participant.rtMedianMs,
+                     sim.playProbability, sim.playMsRange.upperBound / 1000, selfNote,
                      issues.isEmpty ? "整合 OK" : issues.joined(separator: " / ")))
     }
 

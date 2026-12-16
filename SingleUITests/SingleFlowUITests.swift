@@ -5,6 +5,8 @@
 // test1 は開発用モードの「超短縮」で、引き継ぎ・説明から実験者の入力まで、参加者の操作で最後まで進める。
 // 自由区間ではポップアップが 3〜6 秒ごとに出るので、閉じたり、遊んでから閉じたりしながら回答する。
 // test2 は開発用モードで、ポップアップの最中にアプリを強制終了し、ホームから再開して計算の画面に戻ることを確かめる。
+// test3 は開発用モードの自己実験 (ID SELF01、条件 S) で、計算の画面に得点の枠が出て、正解で得点が増えることを確かめる
+// (single_decisions S63)。自由区間の最初のポップアップで止める。
 // 前回のデータが残っていると結果が変わるので、実行前にアプリを削除してから回すこと。
 
 import XCTest
@@ -78,7 +80,7 @@ final class SingleFlowUITests: XCTestCase {
     }
 
     /// 開発用モードの超短縮で、新しいセッションを始めて引き継ぎの画面まで進める
-    private func startQuickDevSession(id: String) {
+    private func startQuickDevSession(id: String, selfCondition: String? = nil) {
         app.launch()
         waitFor("実験2 1台版", timeout: 10)
         shot("01_home")
@@ -91,6 +93,11 @@ final class SingleFlowUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText(id)
+        if let selfCondition {
+            // 条件の選択の行が増え、「記録開始」がキーボードに隠れるので、改行でキーボードを閉じる
+            field.typeText("\n")
+            app.buttons[selfCondition].tap()
+        }
         app.buttons["右"].tap()
         shot("03_setup")
         app.buttons["記録開始"].tap()
@@ -120,14 +127,18 @@ final class SingleFlowUITests: XCTestCase {
     /// 問題は snapshot で読み (消えていれば読み直す)、テンキーは覚えた位置を押す (消えていれば、その位置の
     /// ゲームなどを押すことになる。実際の参加者の指と同じ)
     @discardableResult
-    private func answerOnce() -> Bool {
+    private func answerOnce(correct: Bool = true) -> Bool {
         guard let label = try? problem.snapshot().label else { return false }
         let parts = label.components(separatedBy: " + ").compactMap { Int($0) }
         guard parts.count == 2 else { return false }
         if keyCenters.isEmpty {
+            // 自己実験の S では得点の枠にも数字があるので、テンキーの大きさ (128 × 112 pt) のものだけを使う
             for d in 0...9 {
-                if let frame = try? app.staticTexts["\(d)"].snapshot().frame {
-                    keyCenters[d] = CGPoint(x: frame.midX, y: frame.midY)
+                let matches = app.staticTexts.matching(NSPredicate(format: "label == %@", "\(d)")).allElementsBoundByIndex
+                for e in matches {
+                    if let frame = try? e.snapshot().frame, frame.height >= 100 {
+                        keyCenters[d] = CGPoint(x: frame.midX, y: frame.midY)
+                    }
                 }
             }
             guard keyCenters.count == 10 else {
@@ -135,7 +146,7 @@ final class SingleFlowUITests: XCTestCase {
                 return false
             }
         }
-        let p = keyCenters[(parts[0] + parts[1]) % 10]!
+        let p = keyCenters[((parts[0] + parts[1]) % 10 + (correct ? 0 : 1)) % 10]!
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
         return true
     }
@@ -264,6 +275,104 @@ final class SingleFlowUITests: XCTestCase {
         shot("21_done")
         app.buttons["ホームへ"].tap()
         waitFor("DEV_UITEST01", timeout: 5)
+    }
+
+    func test3_SelfExperimentScoreScreen() {
+        startQuickDevSession(id: "SELF01", selfCondition: "S (得点あり)")
+        goThroughExplanation()
+        tapButton("開始")
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        let panel = element("self_score_panel")
+        XCTAssertTrue(panel.waitForExistence(timeout: 2), "S の計算の画面に得点の枠を出す")
+        XCTAssertEqual(panel.label, "得点 0、ベスト 0、連続 0")
+        shot("40_self_problem")
+        answerOnce()
+        Thread.sleep(forTimeInterval: 0.15)
+        shot("41_self_correct")
+        for _ in 0..<4 { answerOnce() }
+        Thread.sleep(forTimeInterval: 0.3)
+        shot("42_self_milestone")
+        XCTAssertTrue(panel.label.hasPrefix("得点 100、"), "5問正解で 100 点: \(panel.label)")
+        Thread.sleep(forTimeInterval: 1.5)
+        answerOnce(correct: false)
+        Thread.sleep(forTimeInterval: 0.2)
+        shot("42b_self_combo_break")
+        XCTAssertTrue(panel.label.hasSuffix("連続 0"), "誤答で連続が 0 に戻る: \(panel.label)")
+        answerUntil("計算問題のパートは終わりです", timeout: 30)
+        tapButton("次へ")
+        tapButton("開始")
+        XCTAssertFalse(panel.exists, "ゲームのみの区間には出さない")
+        waitFor("ゲームの時間は終わりです", timeout: 20)
+        tapButton("次へ")
+        tapButton("開始")
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        XCTAssertTrue(panel.waitForExistence(timeout: 2), "自由区間にも出す")
+        XCTAssertTrue(panel.label.hasPrefix("得点 0、"), "自由区間は 0 から: \(panel.label)")
+        for _ in 0..<3 { answerOnce() }
+        XCTAssertTrue(closeButton.waitForExistence(timeout: 15), "ポップアップが出ない")
+        Thread.sleep(forTimeInterval: 0.5)
+        shot("43_self_popup_backdrop")
+    }
+
+    /// 自己実験の S の演出の見本の動画を撮るための操作 (テストではない)。環境変数 SELF_DEMO があるときだけ動かす
+    /// (xcodebuild に TEST_RUNNER_SELF_DEMO=1 を付ける)。1回目の S で計算のみに3問正解して閉じ、2回目の S の計算のみで、
+    /// 正解、ベスト更新、5連続、誤答、10連続を順に見せる。録画は、ログに出る DEMO_RECORD_START と DEMO_RECORD_STOP の間に
+    /// Mac 側で `xcrun simctl io <UDID> recordVideo` を動かして撮る
+    func test9_SelfEffectsDemo() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SELF_DEMO"] != nil, "見本の動画を撮るときだけ動かす")
+        func newSelfSession(_ id: String) {
+            waitFor("実験2 1台版", timeout: 10)
+            app.staticTexts["実験2 1台版"].press(forDuration: 3.5)
+            waitFor("開発用モード: 被験者 ID に DEV_ が付きます", timeout: 5)
+            tapButton("短縮 (20秒・20秒・60秒、ゲームは 8〜15秒ごと)")
+            app.buttons["新しいセッション"].tap()
+            let field = app.textFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            field.typeText(id + "\n")
+            app.buttons["S (得点あり)"].tap()
+            app.buttons["右"].tap()
+            app.buttons["記録開始"].tap()
+            waitFor("参加者に渡す前に", timeout: 5)
+            goThroughExplanation()
+        }
+        // 1回目: 計算のみで3問正解 (30点) して閉じる。完了していない回もベストに入る
+        app.launch()
+        newSelfSession("SELF01")
+        tapButton("開始")
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        for _ in 0..<3 {
+            answerOnce()
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        app.terminate()
+
+        // 2回目: 始めのベストは 30点
+        keyCenters = [:]
+        app.launch()
+        newSelfSession("SELF04")
+        print("DEMO_RECORD_START")
+        Thread.sleep(forTimeInterval: 3)
+        tapButton("開始")
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        // 4問目でベスト (30点) を超え、5問目で5連続
+        for _ in 0..<5 {
+            answerOnce()
+            Thread.sleep(forTimeInterval: 1.1)
+        }
+        Thread.sleep(forTimeInterval: 0.6)
+        // 誤答で連続が切れる
+        answerOnce(correct: false)
+        Thread.sleep(forTimeInterval: 1.4)
+        // 速めに10連続 (赤)
+        for _ in 0..<10 {
+            answerOnce()
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        Thread.sleep(forTimeInterval: 2)
+        print("DEMO_RECORD_STOP")
+        Thread.sleep(forTimeInterval: 2)
     }
 
     func test2_CrashDuringPopupResumesOnComputeScreen() {

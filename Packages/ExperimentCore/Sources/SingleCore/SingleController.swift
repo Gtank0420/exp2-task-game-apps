@@ -132,6 +132,11 @@ public final class SingleController {
     /// 操作のガイド (手の動き) を出している。最初のゲームの操作で消える (single_decisions S47)。
     /// 積み上げ型は、出ている間ブロックが止まって待つ (S48)
     public private(set) var guideShown = false
+    /// 自己実験の S の、いまの区間の得点 (計算のみと自由区間の計算の画面に出す、SelfExperiment.swift)。
+    /// 得点を出さない条件と区間では nil。区間 (の部分) の始まりに items.csv から計算し直すので、再開しても続きから数える
+    public private(set) var selfScore: SelfScoreState?
+    /// 最後の回答で得点がどう動いたか (正解の演出と効果音に使う)。区間の始まりで nil に戻す
+    public private(set) var lastSelfScoreEvent: SelfScoreEvent?
 
     @ObservationIgnored private let writer: SingleSessionWriter
     @ObservationIgnored private let clock: ExperimentClock
@@ -181,6 +186,12 @@ public final class SingleController {
     public var gamePart: SingleGamePart? { currentPart }
 
     private var guide: ParticipantGuide { config.guide }
+
+    /// 画面に出すベストスコア (この回の始めのベストと、いまの得点の大きいほう)。得点を出さないときは nil
+    public var selfBest: Int? {
+        guard let score = selfScore, let s = config.selfExperiment, let segment = currentSegment?.id else { return nil }
+        return max(s.bestAtStart[segment], score.score)
+    }
 
     /// 新しいセッションを始める。最初の画面は引き継ぎ (実験者が長押しで参加者に渡す)。
     public init(newSessionWith writer: SingleSessionWriter, config: SingleConfig, clock: ExperimentClock) {
@@ -349,6 +360,9 @@ public final class SingleController {
                 a: problem.a, b: problem.b, response: digit, shown: shown, answered: touchedAt,
                 shownElapsedMs: elapsed(at: shown), answeredElapsedMs: elapsed(at: touchedAt))))
             addResult("key=\(digit)", at: touchedAt)
+            if selfScore != nil, let rule = config.selfExperiment?.score {
+                lastSelfScoreEvent = selfScore!.record(correct: digit == problem.correctAnswer, rule: rule, digit: digit)
+            }
             nAnsweredInPart += 1
             itemIndex += 1
             showProblem(at: clock.now())
@@ -613,6 +627,12 @@ public final class SingleController {
         flashStart = nil
         nShownInPart = 0
         nAnsweredInPart = 0
+        lastSelfScoreEvent = nil
+        if let s = config.selfExperiment, let segment = currentSegment, s.showsScore(in: segment.id) {
+            selfScore = SelfScoreState.replay(writer.answers(segment: segment.id), rule: s.score)
+        } else {
+            selfScore = nil
+        }
         try log(.segmentStart, at: now,
                 detail: "planned_duration_ms=\(currentDurationMs) start_elapsed_ms=\(elapsedAtPartStart)")
         if let segment = currentSegment, segment.hasProblems {

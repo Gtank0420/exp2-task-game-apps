@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import single_schema
+from . import single_schema, single_self
 from .game_validate import _check_rounds, _check_touches
 from .load import convert, read_raw
 from .sequence import generate
@@ -109,9 +109,12 @@ def _check_meta(meta: dict, folder: Path, r: _Report) -> None:
             r.error("meta", f"{key} がありません")
     if meta.get("app_kind") != single_schema.APP_KIND:
         r.error("meta", f"app_kind が {meta.get('app_kind')} です (1台版は {single_schema.APP_KIND})")
-    if meta.get("schema_version") != single_schema.SINGLE_SCHEMA_VERSION:
+    # 自己実験 (SELF〜) は、本番の版に config_snapshot.self_experiment を足した版 (single_self.SELF_SCHEMA_VERSION)
+    is_self = bool((meta.get("config_snapshot") or {}).get("self_experiment"))
+    expected_version = single_self.SELF_SCHEMA_VERSION if is_self else single_schema.SINGLE_SCHEMA_VERSION
+    if meta.get("schema_version") != expected_version:
         r.error("meta", f"schema_version が {meta.get('schema_version')} です "
-                f"(このスクリプトは1台版の {single_schema.SINGLE_SCHEMA_VERSION})")
+                f"(このスクリプトは1台版の{'自己実験の' if is_self else ''} {expected_version})")
     pid = meta.get("participant_id", "")
     if pid != folder.name:
         r.error("meta", f"participant_id ({pid}) がフォルダ名 ({folder.name}) と違います")
@@ -125,11 +128,50 @@ def _check_meta(meta: dict, folder: Path, r: _Report) -> None:
             r.error("meta", f"ID ({pid}) が1台版の決まり ({', '.join(patterns)}) に合いません (2台版の ID の取り違え?)")
     else:
         r.info("meta", "開発用モードのデータです" + (" (疑似参加者)" if config.get("simulated_participant") else ""))
+    _check_self(meta, folder, r)
     if not meta.get("completed"):
         r.error("meta", "セッションが完了していません (終了時の入力まで進んでいない)")
     for a in meta.get("oral_answers", []):
         if a.get("answer") is None:
             r.warn("meta", f"終了後の質問が未回答です: {a.get('question')}")
+
+
+def _check_self(meta: dict, folder: Path, r: _Report) -> None:
+    """自己実験の回の、条件、ID、待ち時間、始めのベストスコアを確かめる (single_self.py)。
+    分析計画 3.2 のとおり、途中で見てよいもの (検証と品質) だけを出し、時間配分や得点の推移は出さない"""
+    pid = meta.get("participant_id", "")
+    config = meta.get("config_snapshot") or {}
+    s = config.get("self_experiment")
+    if not s:
+        if single_self.is_self_id(pid):
+            r.error("自己実験", f"ID ({pid}) は自己実験の形なのに、self_experiment の設定がありません")
+        return
+    if not single_self.is_self_id(pid):
+        r.error("自己実験", f"self_experiment の設定があるのに、ID ({pid}) が自己実験の形 (SELF01、SELFPILOT01) ではありません")
+    condition = s.get("condition")
+    if condition not in single_self.CONDITIONS:
+        r.error("自己実験", f"条件が {condition} です (P か S)")
+        return
+    planned = single_self.SCHEDULE.get(pid)
+    if planned and planned != condition:
+        r.warn("自己実験", f"条件が {condition} ですが、予定 (分析計画 3.2) は {planned} です")
+    popup = config.get("popup") or {}
+    if meta.get("mode") != "dev" and (popup.get("wait_min_ms"), popup.get("wait_max_ms")) != single_self.SELF_POPUP_WAIT_MS:
+        r.error("自己実験", f"ポップアップの待ち時間が {popup.get('wait_min_ms')}〜{popup.get('wait_max_ms')} ms です "
+                f"(自己実験は {single_self.SELF_POPUP_WAIT_MS[0]}〜{single_self.SELF_POPUP_WAIT_MS[1]} ms)")
+    best = s.get("best_at_start") or {}
+    r.info("自己実験", f"条件 {condition}{f' (予定どおり)' if planned == condition else ''}。"
+           f"始めのベストスコア: 計算のみ {best.get('focus')}、自由区間 {best.get('free')} "
+           f"(もとにした回: {', '.join(s.get('best_source_ids') or []) or 'なし'})")
+    # 同じ親フォルダに前の S の回がそろっていれば、始めのベストスコアを計算し直して比べる
+    expected = single_self.expected_best(folder)
+    if expected is not None:
+        exp_best, exp_sources = expected
+        if exp_sources != sorted(s.get("best_source_ids") or []):
+            r.info("自己実験", f"このフォルダの並びにある前の S の回 ({', '.join(exp_sources) or 'なし'}) が、"
+                   "記録のもとにした回と違います (写していない回があれば、ベストの確かめは飛ばします)")
+        elif {k: best.get(k) for k in exp_best} != exp_best:
+            r.error("自己実験", f"始めのベストスコア {best} が、前の S の回の items.csv から計算し直した値 {exp_best} と違います")
 
 
 def _check_items(items: pd.DataFrame, segments: pd.DataFrame, popups: pd.DataFrame, config: dict, r: _Report) -> None:

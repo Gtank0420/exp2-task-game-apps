@@ -35,8 +35,19 @@ final class SingleAppModel {
     var devLength: SingleDevLength = .short
     var devSimulatedParticipant = false
 
-    var newSessionConfig: SingleConfig {
-        guard devMode else { return .production }
+    /// 自己実験 (ID が SELF〜、SELFPILOT〜) の条件。準備画面で選ぶ (研究計画 5.2、single_decisions S63)
+    var selfCondition: SelfCondition?
+
+    /// 入力した ID で使う設定。自己実験の ID なら、選んだ条件と、これまでの S の回のベストスコアを入れた自己実験の設定。
+    /// 条件をまだ選んでいなければ P として作る (ID の確かめにだけ使い、記録開始は条件を選ぶまで押せない)
+    func newSessionConfig(idInput: String) -> SingleConfig {
+        var selfExperiment: SelfExperimentConfig?
+        if SingleConfig.isSelfExperimentId(idInput) {
+            let best = store.selfBestScores(isDevMode: devMode)
+            selfExperiment = SelfExperimentConfig(condition: selfCondition ?? .p, bestAtStart: best.best,
+                                                  bestSourceIds: best.sourceIds)
+        }
+        guard devMode else { return selfExperiment.map { .selfExperiment($0) } ?? .production }
         var simulated: SingleSimulatedConfig?
         if devSimulatedParticipant {
             var s = SingleSimulatedConfig()
@@ -46,7 +57,8 @@ final class SingleAppModel {
             s.participant.seed = seed &+ 1
             simulated = s
         }
-        return .dev(shortDurations: devLength == .short, quick: devLength == .quick, simulatedParticipant: simulated)
+        return .dev(shortDurations: devLength == .short, quick: devLength == .quick, simulatedParticipant: simulated,
+                    selfExperiment: selfExperiment)
     }
 
     /// 起動時。本番の未完了セッションがあれば、最後に更新されたものを再開画面で開く (2台版と同じ)。
@@ -65,7 +77,7 @@ final class SingleAppModel {
     }
 
     func startNew(idInput: String, handedness: Handedness) {
-        let config = newSessionConfig
+        let config = newSessionConfig(idInput: idInput)
         let id = SingleSessionStore.participantId(input: idInput, isDevMode: config.isDevMode)
         do {
             let screen = UIScreen.main

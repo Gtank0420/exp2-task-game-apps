@@ -36,6 +36,7 @@ struct SingleHomeView: View {
 
             Button {
                 model.errorMessage = nil
+                model.selfCondition = nil
                 model.route = .setup
             } label: {
                 Label("新しいセッション", systemImage: "plus.circle.fill")
@@ -72,6 +73,10 @@ private struct SingleSessionRow: View {
             if session.meta?.mode == "dev" {
                 Text("開発用").font(.caption).padding(4).background(Color.orange.opacity(0.25), in: Capsule())
             }
+            if let s = session.meta?.configSnapshot.selfExperiment {
+                Text("自己実験 \(s.condition.rawValue)").font(.caption).padding(4)
+                    .background(Color.blue.opacity(0.15), in: Capsule())
+            }
             Text(session.isCompleted ? "完了" : "未完了")
                 .foregroundStyle(session.isCompleted ? .green : .orange)
             Text(session.meta?.createdLocalTime.prefix(16).replacingOccurrences(of: "T", with: " ") ?? "")
@@ -94,7 +99,15 @@ struct SingleSetupView: View {
     @State private var handedness: Handedness?
     @State private var guidedAccess = UIAccessibility.isGuidedAccessEnabled
 
-    private var config: SingleConfig { model.newSessionConfig }
+    private var config: SingleConfig { model.newSessionConfig(idInput: idInput) }
+
+    /// 自己実験の ID か (DEV_ を付ける前の入力で見る)
+    private var isSelf: Bool { SingleConfig.isSelfExperimentId(idInput) }
+
+    /// 分析計画 3.2 の予定の条件 (作り直した回 SELF09〜 には予定がない)
+    private var plannedCondition: SelfCondition? {
+        SingleConfig.selfSchedule[idInput.trimmingCharacters(in: .whitespaces).uppercased()]
+    }
 
     private var participantId: String {
         SingleSessionStore.participantId(input: idInput, isDevMode: config.isDevMode)
@@ -104,7 +117,7 @@ struct SingleSetupView: View {
         if idInput.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
         if !ParticipantID.isValid(participantId) { return "英数字と _ - だけ、32文字までにしてください" }
         if !SingleSessionStore.isAllowedParticipantId(participantId, config: config) {
-            return "1台版の ID は、本番 S01、予備実験 SPILOT01 の形にしてください (2台版の P01 とは別)"
+            return "1台版の ID は、本番 S01、予備実験 SPILOT01、自己実験 SELF01 (練習 SELFPILOT01) の形にしてください (2台版の P01 とは別)"
         }
         if model.store.sessionExists(participantId) { return "この ID のデータは既にあります (上書きしません)" }
         return nil
@@ -112,6 +125,7 @@ struct SingleSetupView: View {
 
     private var canStart: Bool {
         !idInput.trimmingCharacters(in: .whitespaces).isEmpty && idProblem == nil && handedness != nil
+            && (!isSelf || model.selfCondition != nil)
     }
 
     var body: some View {
@@ -125,7 +139,7 @@ struct SingleSetupView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("被験者 ID").font(.headline)
-                    TextField("例: S01 (予備実験は SPILOT01)", text: $idInput)
+                    TextField("例: S01 (予備実験は SPILOT01、自己実験は SELF01)", text: $idInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.title2.monospaced())
                         .textInputAutocapitalization(.characters)
@@ -137,6 +151,10 @@ struct SingleSetupView: View {
                     if let idProblem {
                         Text(idProblem).foregroundStyle(.red)
                     }
+                }
+
+                if isSelf {
+                    selfConditionPicker
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -208,6 +226,34 @@ struct SingleSetupView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.guidedAccessStatusDidChangeNotification)) { _ in
             guidedAccess = UIAccessibility.isGuidedAccessEnabled
+        }
+    }
+
+    /// 自己実験の条件 (P / S) を選ぶ。予定と違えば知らせる (作り直した回は予定がない)
+    private var selfConditionPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("自己実験の条件").font(.headline)
+            Picker("自己実験の条件", selection: $model.selfCondition) {
+                Text("P (得点なし)").tag(SelfCondition?.some(.p))
+                Text("S (得点あり)").tag(SelfCondition?.some(.s))
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 360)
+            if let planned = plannedCondition {
+                if let chosen = model.selfCondition, chosen != planned {
+                    Text("予定の条件は \(planned.rawValue) です (分析計画 3.2)。選び直してください")
+                        .foregroundStyle(.red)
+                } else {
+                    Text("予定: \(planned.rawValue)").foregroundStyle(.secondary)
+                }
+            } else {
+                Text("予定にない ID です (作り直した回は、作り直す前と同じ条件にする)").foregroundStyle(.secondary)
+            }
+            if let s = config.selfExperiment {
+                Text("始めのベストスコア: 計算のみ \(s.bestAtStart.focus)、自由区間 \(s.bestAtStart.free)"
+                     + " (もとにした回: \(s.bestSourceIds.isEmpty ? "なし" : s.bestSourceIds.joined(separator: "、")))")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 

@@ -47,7 +47,12 @@ struct SingleGameScreenView: View {
                 // 中断した問題とテンキー (押せない)。ゲームが出ている間は止まっている
                 ZStack {
                     Color.white
-                    ProblemView(problem: backdrop) { _ in }
+                    if controller.selfScore != nil {
+                        // 自己実験の S: 得点の枠も背景に見せる (演出はなし)
+                        SelfScoreProblemView(controller: controller, problem: backdrop, interactive: false) { _ in }
+                    } else {
+                        ProblemView(problem: backdrop) { _ in }
+                    }
                 }
                 .allowsHitTesting(false)
                 Color.black.opacity(appeared ? layout.backdropDimOpacity : 0)

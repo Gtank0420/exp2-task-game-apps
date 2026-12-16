@@ -26,7 +26,7 @@ public enum SingleStoreError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .idNotAllowed(let id):
-            return "1台版の被験者 ID は、本番 S01、予備実験 SPILOT01 の形にしてください: \(id)"
+            return "1台版の被験者 ID は、本番 S01、予備実験 SPILOT01、自己実験 SELF01 (練習 SELFPILOT01) の形にしてください: \(id)"
         }
     }
 }
@@ -106,6 +106,38 @@ public final class SingleSessionStore {
     /// 完了していないセッション (起動時に再開を案内する対象)。
     public func incompleteSessions() -> [SingleSessionSummary] {
         listSessions().filter { !$0.isCompleted }
+    }
+
+    /// 自己実験の、これまでの S の回の区間ごとの最高点 (次の回の始めのベストスコア、SelfExperiment.swift)。
+    /// 練習 (SELFPILOT) を含め、完了していない回も含める (取った点は本人が見ているため)。
+    /// 開発用モードの回は開発用の中だけで数え、本番の自己実験のベストには入れない (single_decisions S63)。
+    /// 得点は各回の items.csv から、その回の設定の規則で計算し直す
+    public func selfBestScores(isDevMode: Bool) -> (best: SelfBestScores, sourceIds: [String]) {
+        var best = SelfBestScores()
+        var sources: [String] = []
+        for session in listSessions() {
+            guard let meta = session.meta, let s = meta.configSnapshot.selfExperiment, s.condition == .s,
+                  (meta.mode == "dev") == isDevMode else { continue }
+            let answers = Self.answers(folder: session.folder)
+            for segment in s.scoredSegments {
+                let state = SelfScoreState.replay(answers[segment] ?? [], rule: s.score)
+                best[segment] = max(best[segment], state.score)
+            }
+            sources.append(session.participantId)
+        }
+        return (best, sources.sorted())
+    }
+
+    /// items.csv の回答した行を、区間ごとに item_index の順で、正解かどうかの列にする (未回答の行は除く)
+    static func answers(folder: URL) -> [SegmentID: [Bool]] {
+        let text = (try? String(contentsOf: folder.appendingPathComponent(SingleFileName.items), encoding: .utf8)) ?? ""
+        var rows: [SegmentID: [(Int, Bool)]] = [:]
+        for r in CSV.parseRecords(text).records {
+            guard let segment = SegmentID(rawValue: r["segment"] ?? ""), let index = Int(r["item_index"] ?? ""),
+                  let correct = r["is_correct"], !correct.isEmpty else { continue }
+            rows[segment, default: []].append((index, correct == "1"))
+        }
+        return rows.mapValues { $0.sorted { $0.0 < $1.0 }.map(\.1) }
     }
 }
 
@@ -206,6 +238,11 @@ public final class SingleSessionWriter {
     /// 書いた行で数えないと同じ番号を2回出してしまう (single_decisions S11)
     public func lastWrittenItemIndex(segment: SegmentID) -> Int? {
         records(items).filter { $0["segment"] == segment.rawValue }.compactMap { Int($0["item_index"] ?? "") }.max()
+    }
+
+    /// 区間で回答した問題を、item_index の順に正解かどうかで並べたもの。自己実験の得点を再開のときに計算し直すのに使う
+    public func answers(segment: SegmentID) -> [Bool] {
+        SingleSessionStore.answers(folder: folder)[segment] ?? []
     }
 
     /// 区間のある部分で書いた問題の行数と、そのうち回答した行数。中断した部分の segments.csv の行を書くのに使う。
