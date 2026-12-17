@@ -19,6 +19,10 @@ import SwiftUI
 // 2026-11-07 に実機で試したあとの変更 (single_decisions S47〜S49):
 // - ゲームの部分の始まりに、操作のガイド (文字なし。手の形が、積み上げ型はたたき、2048 型は盤の上を滑る) を重ねる。
 //   最初のゲームの操作で消える。積み上げ型は、ガイドの間ブロックが前の段の真上で止まって待つ
+//
+// 2026-12-17 から (single_decisions S69、S70): 自己実験の P の回だけ (config.selfExperiment.gameEffects があるとき)、
+// ゲームに演出と効果音を足す (SingleGameJuice)。ゲームの規則、速さ、配置、触れて効く範囲は変えない。
+// 演出はカードの中だけに描き (カードの外は切り取る)、タッチは受けない。閉じるボタンは演出より上に置き、見た目を変えない
 
 /// 1台版だけの見た目
 enum SingleGameStyle {
@@ -38,6 +42,11 @@ struct SingleGameScreenView: View {
     @State private var stackPressed = false
     /// 出るときの動きが終わったか
     @State private var appeared = false
+    /// P のゲームの演出 (使わない回では作るだけで何も出さない)
+    @State private var juice = SingleGameJuice()
+
+    /// P のゲームの演出を使う回か (single_decisions S69)
+    private var juiceOn: Bool { controller.config.selfExperiment?.gameEffects != nil }
 
     var body: some View {
         let layout = controller.config.layout
@@ -71,15 +80,20 @@ struct SingleGameScreenView: View {
                 GameStyle.background
                 switch game {
                 case .playing(.stack):
-                    SingleStackPlayView(controller: controller)
+                    SingleStackPlayView(controller: controller, juice: juiceOn ? juice : nil)
                 case .playing(.merge):
-                    SingleMergePlayView(controller: controller, animation: $mergeAnimation)
+                    SingleMergePlayView(controller: controller, animation: $mergeAnimation, juice: juiceOn ? juice : nil)
                 case .result(let g, let score, let best, let isNewBest):
                     SingleResultView(controller: controller, game: g, score: score, best: best, isNewBest: isNewBest)
                 }
                 if controller.guideShown, case .playing(let g) = game {
                     GameGuideOverlay(game: g)
                         .transition(.opacity)
+                }
+                // P のゲームの演出の星と紙吹雪 (カードの座標で描く。閉じるボタンより下)
+                if juiceOn {
+                    SelfParticleLayer(bursts: juice.bursts)
+                        .frame(width: layout.gameAreaWidthPt, height: layout.gameAreaHeightPt)
                 }
                 // 閉じるボタンは自由区間のポップアップだけ (ゲームのみの区間には出さない、設計書4章)。
                 // カードの左上 (設計書11章 #12)。出た直後から押せる (11章 #2)
@@ -89,6 +103,7 @@ struct SingleGameScreenView: View {
             }
             .animation(.easeOut(duration: 0.2), value: controller.guideShown)
             .frame(width: layout.gameAreaWidthPt, height: layout.gameAreaHeightPt)
+            .coordinateSpace(.named(SingleGameJuice.cardSpace))
             .clipShape(RoundedRectangle(cornerRadius: layout.cardCornerRadiusPt))
             .shadow(color: .black.opacity(isPopup ? 0.3 : 0.12), radius: 18, y: 6)
             .scaleEffect(appeared ? 1 : 0.85)
@@ -216,13 +231,30 @@ private struct SingleBestLabel: View {
 /// カードの外 (背景) のタッチは SingleGameScreenView が受けて、同じく落とす (single_decisions S46)
 private struct SingleStackPlayView: View {
     let controller: SingleController
+    /// P のゲームの演出 (使わない回は nil)
+    let juice: SingleGameJuice?
     @State private var pressed = false
-    private let blockHeight: CGFloat = 30
+    private static let blockHeight: CGFloat = 30
 
     var body: some View {
+        GeometryReader { geo in
+            content
+                .onChange(of: controller.stack?.lastDrop) { old, new in
+                    guard let juice, let new, new != old, let game = controller.stack else { return }
+                    juice.stackDropped(new, game: game, best: controller.best.stack,
+                                       frame: geo.frame(in: .named(SingleGameJuice.cardSpace)))
+                }
+        }
+    }
+
+    private var content: some View {
         ZStack(alignment: .top) {
-            TimelineView(.animation) { _ in
-                Canvas { ctx, size in draw(ctx, size: size) }
+            // 中身でフレームの時刻 (context.date) を読む。読まないと、iPadOS 27 では毎フレームの描き直しが起きず、
+            // 記録の上ではゲームが進むのに画面が止まって見えた (2026-12-17、single_decisions S67)。
+            // ブロックの位置は今までどおり draw の中で単調増加の時刻から決める (frameDate は描き直させるためだけに渡す)
+            TimelineView(.animation) { context in
+                let frameDate = context.date
+                Canvas { ctx, size in draw(ctx, size: size, frameDate: frameDate) }
             }
             .contentShape(Rectangle())
             .gesture(
@@ -239,6 +271,7 @@ private struct SingleStackPlayView: View {
             Text("\(controller.stack?.score ?? 0)")
                 .font(.system(size: 72, weight: .bold, design: .rounded)).monospacedDigit()
                 .foregroundStyle(GameStyle.ink)
+                .juicePulse(juice?.scorePulse ?? 0)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 80)
                 .allowsHitTesting(false)
@@ -246,16 +279,11 @@ private struct SingleStackPlayView: View {
     }
 
     // ゲームアプリの StackPlayView.draw と同じ手順
-    private func draw(_ ctx: GraphicsContext, size: CGSize) {
+    private func draw(_ ctx: GraphicsContext, size: CGSize, frameDate _: Date) {
         guard let game = controller.stack else { return }
         let now = SystemClock().now().monoMs
-        let w = size.width
-        let bottom = size.height - 120
-        let n = CGFloat(game.blocks.count)
-        let offset = max(0, (n + 1) * blockHeight - (bottom - size.height * 0.45))
         func rect(_ b: StackBlock, level: Int) -> CGRect {
-            CGRect(x: b.x * w, y: bottom - CGFloat(level + 1) * blockHeight + offset, width: b.width * w,
-                   height: blockHeight - 2)
+            Self.blockRect(b, level: level, nBlocks: game.blocks.count, size: size)
         }
         let bg = GameStyle.stackBackground(score: game.score)
         ctx.fill(Path(CGRect(origin: .zero, size: size)),
@@ -278,7 +306,15 @@ private struct SingleStackPlayView: View {
         }
     }
 
-    // ゲームアプリの StackPlayView.drawEffect と同じ手順
+    /// 段 level のブロックの位置 (積んだ段が多くなると、全体を下へずらす)。ゲームアプリの StackPlayView.draw と同じ計算
+    static func blockRect(_ b: StackBlock, level: Int, nBlocks: Int, size: CGSize) -> CGRect {
+        let bottom = size.height - 120
+        let offset = max(0, (CGFloat(nBlocks) + 1) * blockHeight - (bottom - size.height * 0.45))
+        return CGRect(x: b.x * size.width, y: bottom - CGFloat(level + 1) * blockHeight + offset,
+                      width: b.width * size.width, height: blockHeight - 2)
+    }
+
+    // ゲームアプリの StackPlayView.drawEffect と同じ手順 (P のゲームの演出を使う回は、置いたブロックを白く光らせる)
     private func drawEffect(_ effect: StackDropEffect, game: StackGame, _ ctx: GraphicsContext, elapsedMs: Double,
                             rect: (StackBlock, Int) -> CGRect) {
         guard elapsedMs >= 0 else { return }
@@ -289,6 +325,13 @@ private struct SingleStackPlayView: View {
             c.opacity = 1 - elapsedMs / GameStyle.stackCutFallMs
             c.fill(Path(roundedRect: rect(cut, effect.level).offsetBy(dx: 0, dy: fall), cornerRadius: 4),
                    with: .color(GameStyle.stackColor(level: effect.level)))
+        }
+        if juice != nil, effect.result != .miss, elapsedMs < SingleGameJuice.blockFlashMs,
+           effect.level < game.blocks.count {
+            let p = elapsedMs / SingleGameJuice.blockFlashMs
+            var c = ctx
+            c.opacity = (1 - p) * (effect.result == .perfect ? 0.85 : 0.45)
+            c.fill(Path(roundedRect: rect(game.blocks[effect.level], effect.level), cornerRadius: 4), with: .color(.white))
         }
         if effect.result == .perfect, elapsedMs < GameStyle.stackFlashMs, effect.level < game.blocks.count {
             let p = elapsedMs / GameStyle.stackFlashMs
@@ -313,6 +356,8 @@ private struct SingleStackPlayView: View {
 private struct SingleMergePlayView: View {
     let controller: SingleController
     @Binding var animation: SingleMergeAnimation?
+    /// P のゲームの演出 (使わない回は nil)
+    let juice: SingleGameJuice?
 
     var body: some View {
         VStack(spacing: 24) {
@@ -320,6 +365,7 @@ private struct SingleMergePlayView: View {
                 Text("\(controller.merge?.score ?? 0)")
                     .font(.system(size: 52, weight: .bold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(GameStyle.ink)
+                    .juicePulse(juice?.scorePulse ?? 0)
                 Spacer()
                 SingleBestLabel(best: max(controller.best.merge, controller.merge?.score ?? 0))
             }
@@ -370,12 +416,27 @@ private struct SingleMergePlayView: View {
                         let from = center(t.from)
                         let to = center(t.to)
                         tile(t.value, side: side)
+                            .overlay(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(t.flash)))
                             .scaleEffect(t.scale)
                             .position(x: from.x + (to.x - from.x) * t.progress, y: from.y + (to.y - from.y) * t.progress)
                     }
                 }
             }
             .background(GameStyle.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+            .onChange(of: animation?.id) { _, id in
+                // 合体したマスから星を散らす (滑り終わったところで)
+                guard let juice, id != nil, let a = animation else { return }
+                let frame = geo.frame(in: .named(SingleGameJuice.cardSpace))
+                juice.mergeMoved(a.slides, after: a.after, center: { i in
+                    let c = center(i)
+                    return CGPoint(x: frame.minX + c.x, y: frame.minY + c.y)
+                }, tileSide: side, boardFrame: frame)
+            }
+            .onChange(of: controller.merge?.score) { old, new in
+                guard let juice, let old, let new else { return }
+                juice.mergeScored(from: old, to: new, best: controller.best.merge,
+                                  boardFrame: geo.frame(in: .named(SingleGameJuice.cardSpace)))
+            }
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityIdentifier("merge_board")
@@ -397,7 +458,11 @@ private struct SingleMergePlayView: View {
         let spawned = Set(game.board.indices).subtracting(a.slides.map(\.to))
         return still.map { t in
             var t = t
-            if merged.contains(t.from) { t.scale = 1 + 0.15 * sin(.pi * p) }
+            if merged.contains(t.from) {
+                // P のゲームの演出を使う回は、合体したマスを大きくふくらませて白く光らせる (single_decisions S70)
+                t.scale = 1 + (juice != nil ? 0.3 : 0.15) * sin(.pi * p)
+                if juice != nil { t.flash = 0.75 * (1 - p) }
+            }
             if spawned.contains(t.from) { t.scale = p }
             return t
         }
@@ -432,6 +497,153 @@ private struct SingleDrawnTile: Identifiable {
     let to: Int
     var progress: Double = 1
     var scale: Double = 1
+    /// 白く光らせる濃さ (P のゲームの演出を使う回の、合体したマスだけ)
+    var flash: Double = 0
+}
+
+// MARK: - P のゲームの演出 (single_decisions S69)
+
+/// P の回でゲームに足す演出の状態と、何が起きたら何を出すかの決まり。演出と音は記録に書かない
+/// (起きた時刻はゲームの操作と同じで、touches.csv と game_rounds.csv から分かる)。
+/// 粒の部品は S の計算の演出 (SelfScoreViews.swift の SelfBurst) と同じものを使う
+@MainActor @Observable
+final class SingleGameJuice {
+    /// カードの座標の名前 (演出の位置をカードの左上からの位置にそろえる)
+    static let cardSpace = "single_game_card"
+    /// 置いたブロックが白く光る長さ (ms)
+    static let blockFlashMs = 300.0
+
+    /// いま出ている星と紙吹雪
+    private(set) var bursts: [SelfBurst] = []
+    /// 得点の数字をはずませた回数 (増えるたびに1回はずむ)
+    private(set) var scorePulse = 0
+
+    private func add(_ burst: SelfBurst) {
+        bursts.append(burst)
+        let id = burst.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + burst.lifetime + 0.1) { [weak self] in
+            self?.bursts.removeAll { $0.id == id }
+        }
+    }
+
+    /// 段階の色と大きさ (S の連続正答と同じ4段階)。強さ 1〜2 青、3〜4 橙、5〜7 赤、8〜 紫
+    private static func tier(_ strength: Int) -> SelfScoreTier {
+        switch strength {
+        case ..<3: return .blue
+        case 3..<5: return .orange
+        case 5..<8: return .red
+        default: return .purple
+        }
+    }
+
+    /// カードの上のほう (得点の数字のあたり) から落とす紙吹雪
+    private func confetti(in frame: CGRect, colors: [Color], count: Int) {
+        add(.confetti(from: CGPoint(x: frame.midX, y: frame.minY + 60), colors: colors, count: count, halfWidth: 150))
+    }
+
+    /// つみあげで落としたあと。frame はつみあげの画面のカードの中の位置。best はこの部分の始めのベスト
+    func stackDropped(_ drop: StackDropEffect, game: StackGame, best: Int, frame: CGRect) {
+        func rect(_ b: StackBlock) -> CGRect {
+            SingleStackPlayView.blockRect(b, level: drop.level, nBlocks: game.blocks.count, size: frame.size)
+                .offsetBy(dx: frame.minX, dy: frame.minY)
+        }
+        switch drop.result {
+        case .miss:
+            return
+        case .perfect:
+            guard drop.level < game.blocks.count else { return }
+            let placed = rect(game.blocks[drop.level])
+            let tier = Self.tier(game.perfectStreak)
+            add(.sparkles(at: CGPoint(x: placed.midX, y: placed.midY), tier: tier, combo: game.perfectStreak * 2))
+            if drop.grew {
+                add(.confetti(from: CGPoint(x: placed.midX, y: placed.minY), colors: tier.confetti, count: 30,
+                              halfWidth: 120))
+            }
+            SelfScoreSound.shared.play(.gameSparkle)
+        case .placed:
+            if let cut = drop.cut {
+                let r = rect(cut)
+                add(.dust(at: CGPoint(x: r.midX, y: r.midY), color: GameStyle.stackColor(level: drop.level)))
+            }
+        }
+        scorePulse += 1
+        // 積めた段は1つずつ増えるので、ベストを超えた瞬間は score == best + 1。最初のベストが 0 のときは出さない
+        if best > 0, game.score == best + 1 {
+            confetti(in: frame, colors: SelfScoreTier.gold.confetti, count: 70)
+            SelfScoreSound.shared.play(.bestUpdate)
+        } else if game.score > 0, game.score % 5 == 0 {
+            confetti(in: frame, colors: SelfScoreTier.blue.confetti, count: 45)
+            SelfScoreSound.shared.play(.gameMilestone)
+        }
+    }
+
+    /// 2048 で、合体のあるスワイプが続いた数 (合体のないスワイプで 0 に戻す。ポップアップごとに 0 から)
+    private(set) var mergeStreak = 0
+
+    /// 2048 で盤が動いたあと (single_decisions S69、S70)。合体したマスごとに、輪を広げて星を散らす (マスは画面側で白く光る)。
+    /// 合体のあるスワイプが続くほど色と星の量を強め、音を1段ずつ高くする。1回で2組以上合体したら小さな紙吹雪、
+    /// この回の最大の数を更新したら (16 以上) 紙吹雪と節目の音、128 以上なら盤の中央から大きな輪も出す。
+    /// center はマスの番号からカードの中の位置、tileSide はマスの一辺
+    func mergeMoved(_ slides: [MergeSlide], after: [Int], center: @escaping (Int) -> CGPoint, tileSide: CGFloat,
+                    boardFrame: CGRect) {
+        let merged = Dictionary(grouping: slides, by: \.to).filter { $0.value.count > 1 }.keys
+        guard !merged.isEmpty else {
+            mergeStreak = 0
+            return
+        }
+        mergeStreak += 1
+        let streak = mergeStreak
+        let maxBefore = slides.map(\.value).max() ?? 0
+        let maxAfter = after.max() ?? 0
+        let delay = GameStyle.mergeSlideMs / 1000
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            var top = SelfScoreTier.blue
+            for to in merged {
+                let level = Int(log2(Double(max(after[to], 2))))
+                let tier = Self.tier(max(level - 1, streak))
+                if tier.scale > top.scale { top = tier }
+                let c = center(to)
+                add(.ring(at: c, color: tier.color, radius: tileSide * 0.95))
+                add(.sparkles(at: c, tier: tier, combo: min(level * 2 + streak * 2, 24)))
+            }
+            scorePulse += 1
+            let boardTop = CGPoint(x: boardFrame.midX, y: boardFrame.minY + 20)
+            if merged.count >= 2 {
+                add(.confetti(from: boardTop, colors: top.confetti, count: 25, halfWidth: 120))
+            }
+            if maxAfter > maxBefore, maxAfter >= 16 {
+                confetti(in: boardFrame.offsetBy(dx: 0, dy: -80), colors: top.confetti, count: maxAfter >= 128 ? 70 : 45)
+                if maxAfter >= 128 {
+                    add(.ring(at: CGPoint(x: boardFrame.midX, y: boardFrame.midY), color: top.color,
+                              radius: boardFrame.width * 0.6, lifetime: 0.7))
+                }
+                SelfScoreSound.shared.play(.gameMilestone)
+            } else {
+                SelfScoreSound.shared.play(.gameCombo(step: streak))
+            }
+        }
+    }
+
+    /// 2048 の得点が変わったあと。この部分の始めのベストを超えた瞬間に、金色の紙吹雪とファンファーレ
+    /// (2048 は回がポップアップをまたいで続き、ベストは部分の終わりに更新されるので、部分ごとに1回まで)
+    func mergeScored(from old: Int, to new: Int, best: Int, boardFrame: CGRect) {
+        guard best > 0, old <= best, new > best else { return }
+        confetti(in: boardFrame.offsetBy(dx: 0, dy: -80), colors: SelfScoreTier.gold.confetti, count: 70)
+        SelfScoreSound.shared.play(.bestUpdate)
+    }
+}
+
+private extension View {
+    /// 得点の数字を、trigger が変わるたびに一度はずませる (P のゲームの演出。trigger が変わらない回は何もしない)
+    func juicePulse(_ trigger: Int) -> some View {
+        keyframeAnimator(initialValue: 1.0, trigger: trigger) { content, scale in
+            content.scaleEffect(scale)
+        } keyframes: { _ in
+            SpringKeyframe(1.25, duration: 0.08)
+            SpringKeyframe(1.0, duration: 0.35, spring: .bouncy)
+        }
+    }
 }
 
 // MARK: - 結果画面

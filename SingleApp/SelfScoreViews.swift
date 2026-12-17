@@ -2,8 +2,8 @@ import ExperimentCore
 import SingleCore
 import SwiftUI
 
-// 自己実験の S の、計算の画面の得点の表示と演出 (研究計画 5.2、single_decisions S63、S65、S66)。
-// 問題とテンキー (2台版と共通の ProblemView) はそのまま使い、得点、連続正答、ベストを問題のすぐ上に1行で出す。
+// 自己実験の S の、計算の画面の得点の表示と演出 (研究計画 5.2、single_decisions S63、S65、S66、S68)。
+// 問題とテンキー (2台版と共通の ProblemView) はそのまま使い、得点、正解の数、連続正答、ベストを問題のすぐ上に1行で出す。
 // P と本番 (S01〜) ではこの画面は使わない。制限時間、速さのボーナス、レベルは出さない。
 //
 // 演出の決まり (2026-12-16、S66。演出が頭の動きを生まないようにするため):
@@ -14,7 +14,8 @@ import SwiftUI
 //
 // 演出:
 // - 正解: 押したキーが光り、キーのすぐまわりに星が散る。問題の数字のうしろが光り、問題の右に「+10」。
-//   連続正答の数で色が変わり (1〜4 青、5〜9 橙、10〜19 赤、20〜 紫)、「+10」と星が大きくなる
+//   連続正答の数で色が変わり (1〜4 青、5〜9 橙、10〜19 赤、20〜 紫)、「+10」と星が大きくなる。
+//   2026-12-17 (S68) に、範囲は変えずに、星の数と大きさ、散る範囲、「+10」の大きさ、光の濃さを強めた
 // - 5連続ごと: 得点の行に重ねて「5 連続! +60」の帯を出し、列の幅の中に紙吹雪を落とす
 // - ベストを超えた瞬間 (この回の始めのベストが 0 より大きいときだけ、区間に1回): 同じ所に金色の「ベスト更新!」と紙吹雪
 // - 誤答: 押したキーが赤く光り、問題の右に「×」、低い2音を鳴らす。連続が切れたときは得点の行に「連続ストップ」
@@ -39,7 +40,7 @@ struct SelfScoreProblemView: View {
                 // 問題の数字のうしろの光 (ProblemView の下)
                 if let event, event.correct {
                     SelfProblemGlow(color: SelfScoreStyle.tier(event.combo).color)
-                        .frame(width: 420, height: 170)
+                        .frame(width: 460, height: 200)
                         .position(layout.problemCenter)
                         .id("glow_\(event.answerIndex)")
                 }
@@ -65,18 +66,19 @@ struct SelfScoreProblemView: View {
                     Group {
                         if event.correct {
                             SelfScorePop(text: "+\(event.points + event.bonus)", color: SelfScoreStyle.tier(event.combo).color,
-                                         size: 44 * SelfScoreStyle.tier(event.combo).scale,
+                                         size: 60 * SelfScoreStyle.tier(event.combo).scale,
                                          durationMs: event.bonus > 0 ? feedback.milestonePopMs : feedback.correctPopMs)
                         } else {
                             SelfScorePop(text: "×", color: SelfScoreStyle.wrong, size: 56, durationMs: feedback.correctPopMs)
                         }
                     }
-                    .position(x: layout.problemCenter.x + 205, y: layout.problemCenter.y - 10)
+                    .position(x: layout.problemCenter.x + 200, y: layout.problemCenter.y - 10)
                     .id("pop_\(event.answerIndex)")
                 }
 
                 // 得点の行 (問題のすぐ上)。区切りとベスト更新のときは、帯をこの行に重ねる
-                SelfScoreLine(score: score.score, best: controller.selfBest ?? score.score, combo: score.combo,
+                SelfScoreLine(score: score.score, nCorrect: score.nCorrect, best: controller.selfBest ?? score.score,
+                              combo: score.combo,
                               isNewBest: score.score > bestAtStart,
                               comboBroken: event.map { !$0.correct && $0.comboBefore >= 2 } ?? false,
                               eventIndex: event?.answerIndex)
@@ -127,9 +129,9 @@ struct SelfScoreProblemView: View {
             add(.sparkles(at: layout.keyCenter(digit), tier: tier, combo: event.combo))
         }
         if best {
-            add(.confetti(from: layout.scoreLineCenter, colors: SelfScoreTier.gold.confetti, count: 50))
+            add(.confetti(from: layout.scoreLineCenter, colors: SelfScoreTier.gold.confetti, count: 90))
         } else if event.bonus > 0 {
-            add(.confetti(from: layout.scoreLineCenter, colors: tier.confetti, count: 40))
+            add(.confetti(from: layout.scoreLineCenter, colors: tier.confetti, count: 70))
         }
         SelfScoreSound.shared.play(best ? .bestUpdate : (event.bonus > 0 ? .milestone : .correct))
     }
@@ -225,6 +227,8 @@ enum SelfScoreTier {
 enum SelfScoreStyle {
     static let accent = SelfScoreTier.blue.color
     static let wrong = Color(red: 0.88, green: 0.20, blue: 0.20)
+    /// 得点の行の正解の数の色
+    static let correct = Color(red: 0.13, green: 0.66, blue: 0.36)
     static let line = Color(red: 0.94, green: 0.96, blue: 0.99)
 
     /// 連続正答の数の段階 (1〜4 青、5〜9 橙、10〜19 赤、20〜 紫)
@@ -241,9 +245,11 @@ enum SelfScoreStyle {
 
 // MARK: - 得点の行
 
-/// 得点、連続、ベストの1行。数字が変わるだけで、行そのものは動かない (光る、ふくらむ、揺れるはしない)
+/// 得点、正解の数、連続、ベストの1行。数字が変わるだけで、行そのものは動かない (光る、ふくらむ、揺れるはしない)
 private struct SelfScoreLine: View {
     let score: Int
+    /// この区間の正解の数 (2026-12-17、S68)
+    let nCorrect: Int
     let best: Int
     let combo: Int
     /// この回の始めのベストを超えた
@@ -256,13 +262,23 @@ private struct SelfScoreLine: View {
 
     var body: some View {
         let tier = SelfScoreStyle.tier(combo)
-        HStack(alignment: .firstTextBaseline, spacing: 28) {
+        HStack(alignment: .firstTextBaseline, spacing: 22) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("得点").font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary)
                 Text("\(score)")
                     .font(.system(size: 32, weight: .heavy, design: .rounded).monospacedDigit())
                     .foregroundStyle(SelfScoreStyle.accent)
                     .contentTransition(.numericText(value: Double(score)))
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(SelfScoreStyle.correct)
+                Text("正解").font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary)
+                Text("\(nCorrect)")
+                    .font(.system(size: 28, weight: .heavy, design: .rounded).monospacedDigit())
+                    .foregroundStyle(SelfScoreStyle.correct)
+                    .contentTransition(.numericText(value: Double(nCorrect)))
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if showBreak {
@@ -294,10 +310,11 @@ private struct SelfScoreLine: View {
         .fixedSize()
         // 行の中の数字を1つの要素にまとめる (UI テストがテンキーの数字と取り違えないように)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("得点 \(score)、ベスト \(best)、連続 \(combo)")
+        .accessibilityLabel("得点 \(score)、正解 \(nCorrect)、ベスト \(best)、連続 \(combo)")
         .accessibilityIdentifier("self_score_panel")
         .animation(.snappy(duration: 0.2), value: score)
         .animation(.snappy(duration: 0.2), value: combo)
+        .animation(.snappy(duration: 0.2), value: nCorrect)
         .onChange(of: eventIndex) { _, _ in
             guard comboBroken else { return }
             showBreak = true
@@ -319,12 +336,12 @@ private struct SelfProblemGlow: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 48)
-            .fill(RadialGradient(colors: [color.opacity(0.5), color.opacity(0)], center: .center,
-                                 startRadius: 10, endRadius: 210))
+            .fill(RadialGradient(colors: [color.opacity(0.75), color.opacity(0)], center: .center,
+                                 startRadius: 10, endRadius: 230))
             .scaleEffect(t ? 1.1 : 0.9)
             .opacity(t ? 0 : 1)
             .allowsHitTesting(false)
-            .onAppear { withAnimation(.easeOut(duration: 0.45)) { t = true } }
+            .onAppear { withAnimation(.easeOut(duration: 0.55)) { t = true } }
     }
 }
 
@@ -335,10 +352,10 @@ private struct SelfKeyFlash: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 18)
-            .fill(color.opacity(t ? 0 : 0.45))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(color.opacity(t ? 0 : 0.9), lineWidth: 5))
+            .fill(color.opacity(t ? 0 : 0.7))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(color.opacity(t ? 0 : 1), lineWidth: 8))
             .allowsHitTesting(false)
-            .onAppear { withAnimation(.easeOut(duration: 0.35)) { t = true } }
+            .onAppear { withAnimation(.easeOut(duration: 0.45)) { t = true } }
     }
 }
 
@@ -364,7 +381,7 @@ private struct SelfScorePop: View {
             .opacity(fading ? 0 : (shown ? 1 : 0))
             .onAppear {
                 let total = Double(durationMs) / 1000
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.5)) { shown = true }
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.4)) { shown = true }
                 withAnimation(.easeIn(duration: total * 0.4).delay(total * 0.6)) { fading = true }
             }
     }
@@ -405,7 +422,7 @@ private struct SelfBanner: View {
 
 /// 1回の飛び散り。粒の向き、速さ、大きさは見た目だけのものなので、毎回ふつうの乱数で決める (記録には関係しない)
 struct SelfBurst: Identifiable {
-    enum Shape { case star, confetti }
+    enum Shape { case star, confetti, ring }
 
     struct Particle {
         var velocity: CGVector
@@ -426,34 +443,54 @@ struct SelfBurst: Identifiable {
     let spread: CGFloat
     let particles: [(Particle, CGFloat)]
 
-    /// 押したキーのすぐまわり (半径 100 pt ほど) に星が散る。連続が長いほど数が多く、大きい
+    /// 押したキーのまわり (半径 160 pt ほど。列の外は切り取る) に星が散る。連続が長いほど数が多く、大きい
+    /// (2026-12-17、S68 で数、大きさ、範囲を強めた。それまでは 8 + 連続 (12 まで) 個、半径 100 pt ほど)
     static func sparkles(at p: CGPoint, tier: SelfScoreTier, combo: Int) -> SelfBurst {
-        let n = 8 + min(combo, 12)
+        let n = 14 + min(combo, 16)
         let parts = (0..<n).map { _ -> (Particle, CGFloat) in
             let a = Double.random(in: 0..<(2 * .pi))
-            let v = CGFloat.random(in: 350...600)
+            let v = CGFloat.random(in: 450...800)
             return (Particle(velocity: CGVector(dx: cos(a) * v, dy: sin(a) * v),
-                             size: CGFloat.random(in: 8...15) * tier.scale,
+                             size: CGFloat.random(in: 11...20) * tier.scale,
                              color: Bool.random() ? tier.color : SelfScoreTier.gold.color,
                              spin: Double.random(in: -8...8), shape: .star), 0)
         }
-        return SelfBurst(origin: p, lifetime: 0.5, gravity: 0, drag: 6, spread: 0, particles: parts)
+        return SelfBurst(origin: p, lifetime: 0.65, gravity: 0, drag: 5, spread: 0, particles: parts)
     }
 
-    /// 紙吹雪 (得点の行の高さから、列の幅の中にゆっくり落ちる)
-    static func confetti(from p: CGPoint, colors: [Color], count: Int) -> SelfBurst {
+    /// 紙吹雪 (得点の行の高さから、列の幅の中にゆっくり落ちる)。halfWidth は左右にばらす幅の半分
+    /// (計算の画面は列の幅 480 pt に合わせて 220。ゲームのカードは幅 351 pt なので狭くする)
+    static func confetti(from p: CGPoint, colors: [Color], count: Int, halfWidth: CGFloat = 220) -> SelfBurst {
         let parts = (0..<count).map { _ -> (Particle, CGFloat) in
             (Particle(velocity: CGVector(dx: CGFloat.random(in: -40...40), dy: CGFloat.random(in: 40...160)),
                       size: CGFloat.random(in: 9...15), color: colors.randomElement() ?? .orange,
                       spin: Double.random(in: -10...10), shape: .confetti),
-             CGFloat.random(in: -220...220))
+             CGFloat.random(in: -halfWidth...halfWidth))
         }
         return SelfBurst(origin: p, lifetime: 1.3, gravity: 380, drag: 0, spread: 1, particles: parts)
     }
+
+    /// その場で広がって消える輪 (P のゲームの、2048 で合体したマス。S の計算の画面では使わない (S66)。single_decisions S70)。
+    /// radius は広がりきったときの半径
+    static func ring(at p: CGPoint, color: Color, radius: CGFloat, lifetime: Double = 0.45) -> SelfBurst {
+        SelfBurst(origin: p, lifetime: lifetime, gravity: 0, drag: 0, spread: 0,
+                  particles: [(Particle(velocity: .zero, size: radius, color: color, spin: 0, shape: .ring), 0)])
+    }
+
+    /// 小さな粒が少し飛んで落ちる (P のゲームの、つみあげで削れた所。single_decisions S69)
+    static func dust(at p: CGPoint, color: Color, count: Int = 10) -> SelfBurst {
+        let parts = (0..<count).map { _ -> (Particle, CGFloat) in
+            let a = Double.random(in: (-.pi * 0.95)...(-.pi * 0.05))
+            let v = CGFloat.random(in: 120...300)
+            return (Particle(velocity: CGVector(dx: cos(a) * v, dy: sin(a) * v), size: CGFloat.random(in: 5...9),
+                             color: color, spin: Double.random(in: -10...10), shape: .confetti), 0)
+        }
+        return SelfBurst(origin: p, lifetime: 0.6, gravity: 900, drag: 2, spread: 0, particles: parts)
+    }
 }
 
-/// 飛び散りを描く層。出ている間だけ毎フレーム描き直す
-private struct SelfParticleLayer: View {
+/// 飛び散りを描く層。出ている間だけ毎フレーム描き直す (P のゲームの演出でも使う)
+struct SelfParticleLayer: View {
     let bursts: [SelfBurst]
 
     var body: some View {
@@ -480,6 +517,13 @@ private struct SelfParticleLayer: View {
                         case .confetti:
                             let w = p.size, h = p.size * 0.5 * CGFloat(abs(cos(p.spin * t)) + 0.2)
                             c.fill(Path(CGRect(x: -w / 2, y: -h / 2, width: w, height: h)), with: .color(p.color))
+                        case .ring:
+                            // 速く広がって、ゆっくり消える
+                            let r = p.size * CGFloat(0.35 + 0.65 * (1 - pow(1 - progress, 3)))
+                            var rc = ctx
+                            rc.opacity = 1 - progress
+                            rc.stroke(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)),
+                                      with: .color(p.color), lineWidth: CGFloat(3 + 5 * (1 - progress)))
                         }
                     }
                 }

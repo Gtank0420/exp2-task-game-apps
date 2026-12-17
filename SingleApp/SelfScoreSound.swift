@@ -8,6 +8,8 @@ import SingleCore
 /// この回の始めのベストを超えた瞬間は、短いファンファーレ (6音) を鳴らす (2026-12-16 追加、S65)。
 /// 誤答では、低い2音 (下がる) を鳴らす (2026-12-16 追加、S66)。
 /// 鳴った時刻は items.csv の answered_* と同じ (回答の直後に鳴らす) なので、記録には書かない。
+/// 2026-12-17 から、P の回でゲームの演出を使う版では、ゲームの節目の音もここで鳴らす (single_decisions S69)。
+/// ゲームのもとの効果音 (GameSound) はそのまま鳴り、これは重ねて鳴らす。鳴った時刻は touches.csv の操作と同じ。
 /// 音声の設定 (AVAudioSession) は起動時の Chime.shared.prepare() のものをそのまま使う
 @MainActor
 final class SelfScoreSound {
@@ -22,6 +24,12 @@ final class SelfScoreSound {
         case bestUpdate
         /// 誤答した
         case wrong
+        /// P のゲーム: つみあげでぴったり置けた、2048 で大きな数ができた (きらめく短い3音)
+        case gameSparkle
+        /// P のゲーム: 節目 (つみあげの5段ごと、2048 でこの回の最大の数を更新した) (上がる5音)
+        case gameMilestone
+        /// P のゲーム: 2048 で合体のあるスワイプが続いた。step (1〜) が増えるほど高い短い2音 (single_decisions S70)
+        case gameCombo(step: Int)
     }
 
     private let engine = AVAudioEngine()
@@ -31,10 +39,11 @@ final class SelfScoreSound {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
     private var enabled = false
 
-    /// 設定を渡して鳴らせる状態にする。得点を出さない回 (P と本番) では nil を渡し、鳴らさない
-    func prepare(config: SelfFeedbackConfig?) {
-        enabled = config != nil
-        guard let config else { return }
+    /// 音の大きさを渡して鳴らせる状態にする。S の回は計算の演出の大きさ、P でゲームの演出を使う回はゲームの演出の大きさを渡す。
+    /// どちらもない回 (本番と、ゲームの演出を使わない P) では nil を渡し、鳴らさない
+    func prepare(volume: Double?) {
+        enabled = volume != nil
+        guard let volume else { return }
         if players.isEmpty {
             // 速く答えて音が重なっても切れないよう、鳴らす口を4つ用意して順に使う
             for _ in 0..<4 {
@@ -44,7 +53,7 @@ final class SelfScoreSound {
                 players.append(p)
             }
         }
-        engine.mainMixerNode.outputVolume = Float(config.soundVolume)
+        engine.mainMixerNode.outputVolume = Float(volume)
         if !engine.isRunning { try? engine.start() }
     }
 
@@ -72,6 +81,14 @@ final class SelfScoreSound {
             return ([(1_047, 0.07), (1_319, 0.07), (1_568, 0.07), (2_093, 0.24)], 0.85)
         case .wrong:
             return ([(220, 0.12), (165, 0.26)], 0.8)
+        case .gameSparkle:
+            return ([(2_093, 0.04), (2_637, 0.04), (3_136, 0.1)], 0.45)
+        case .gameCombo(let step):
+            // 1段ごとに全音 (2 半音) 上げる。8段で止める
+            let f = 880 * pow(2, Double((min(max(step, 1), 8) - 1) * 2) / 12)
+            return ([(f, 0.05), (f * 1.5, 0.09)], 0.5)
+        case .gameMilestone:
+            return ([(784, 0.06), (988, 0.06), (1_175, 0.06), (1_568, 0.06), (1_976, 0.22)], 0.8)
         case .bestUpdate:
             return ([(1_047, 0.09), (1_319, 0.09), (1_568, 0.09), (2_093, 0.14), (1_568, 0.09), (2_093, 0.36)], 0.9)
         }

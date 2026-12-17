@@ -5,8 +5,10 @@
 // test1 は開発用モードの「超短縮」で、引き継ぎ・説明から実験者の入力まで、参加者の操作で最後まで進める。
 // 自由区間ではポップアップが 3〜6 秒ごとに出るので、閉じたり、遊んでから閉じたりしながら回答する。
 // test2 は開発用モードで、ポップアップの最中にアプリを強制終了し、ホームから再開して計算の画面に戻ることを確かめる。
-// test3 は開発用モードの自己実験 (ID SELF01、条件 S) で、計算の画面に得点の枠が出て、正解で得点が増えることを確かめる
-// (single_decisions S63)。自由区間の最初のポップアップで止める。
+// test3 は開発用モードの自己実験 (ID SELF01、条件 S) で、計算の画面に得点の枠が出て、正解で得点と正解の数が増えることを確かめる
+// (single_decisions S63、S68)。自由区間の最初のポップアップで止める。
+// test4 は開発用モードで、ゲームのみの区間の積み上げ型のブロックが画面の上で動いて描かれることを確かめる (S67)。
+// test5 は開発用モードの自己実験 (ID SELF02、条件 P) で、ゲームの演出 (S69) を出しても2つのゲームが遊べることを確かめる。
 // 前回のデータが残っていると結果が変わるので、実行前にアプリを削除してから回すこと。
 
 import XCTest
@@ -61,6 +63,14 @@ final class SingleFlowUITests: XCTestCase {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: frame.midX - 80, dy: frame.midY))
             .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX + 80, dy: frame.midY)))
+    }
+
+    /// 盤の中央を上から下へドラッグする (dragAcross の縦の版)
+    private func dragDown(_ board: XCUIElement) {
+        guard let frame = try? board.snapshot().frame else { return }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY - 80))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY + 80)))
     }
 
     /// 要素が消えるまで待つ (消えたら true)
@@ -284,7 +294,7 @@ final class SingleFlowUITests: XCTestCase {
         XCTAssertTrue(problem.waitForExistence(timeout: 5))
         let panel = element("self_score_panel")
         XCTAssertTrue(panel.waitForExistence(timeout: 2), "S の計算の画面に得点の枠を出す")
-        XCTAssertEqual(panel.label, "得点 0、ベスト 0、連続 0")
+        XCTAssertEqual(panel.label, "得点 0、正解 0、ベスト 0、連続 0")
         shot("40_self_problem")
         answerOnce()
         Thread.sleep(forTimeInterval: 0.15)
@@ -292,7 +302,7 @@ final class SingleFlowUITests: XCTestCase {
         for _ in 0..<4 { answerOnce() }
         Thread.sleep(forTimeInterval: 0.3)
         shot("42_self_milestone")
-        XCTAssertTrue(panel.label.hasPrefix("得点 100、"), "5問正解で 100 点: \(panel.label)")
+        XCTAssertTrue(panel.label.hasPrefix("得点 100、正解 5、"), "5問正解で 100 点、正解 5: \(panel.label)")
         Thread.sleep(forTimeInterval: 1.5)
         answerOnce(correct: false)
         Thread.sleep(forTimeInterval: 0.2)
@@ -307,11 +317,126 @@ final class SingleFlowUITests: XCTestCase {
         tapButton("開始")
         XCTAssertTrue(problem.waitForExistence(timeout: 5))
         XCTAssertTrue(panel.waitForExistence(timeout: 2), "自由区間にも出す")
-        XCTAssertTrue(panel.label.hasPrefix("得点 0、"), "自由区間は 0 から: \(panel.label)")
+        XCTAssertTrue(panel.label.hasPrefix("得点 0、正解 0、"), "自由区間は 0 から: \(panel.label)")
         for _ in 0..<3 { answerOnce() }
         XCTAssertTrue(closeButton.waitForExistence(timeout: 15), "ポップアップが出ない")
         Thread.sleep(forTimeInterval: 0.5)
         shot("43_self_popup_backdrop")
+    }
+
+    /// 自己実験の P の回で、ゲームの演出 (single_decisions S69) を出しても、つみあげと 2048 が今までどおり遊べることを確かめる。
+    /// 演出の見た目はスクリーンショット (50〜53) で見る
+    func test5_SelfPGameEffects() {
+        startQuickDevSession(id: "SELF02", selfCondition: "P (得点なし)")
+        goThroughExplanation()
+        tapButton("開始")
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("self_score_panel").exists, "P では得点を出さない")
+        answerUntil("計算問題のパートは終わりです", timeout: 30)
+        tapButton("次へ")
+        tapButton("開始")
+        let stack = element("stack_area")
+        XCTAssertTrue(stack.waitForExistence(timeout: 5))
+        stack.tap()  // 動き出す
+        XCTAssertTrue(waitGone(element("game_guide")))
+        for i in 0..<4 {
+            Thread.sleep(forTimeInterval: 0.6)
+            stack.tap()
+            Thread.sleep(forTimeInterval: 0.12)
+            shot("5\(min(i, 1))_p_stack_\(i)")
+            if !stack.exists { break }
+        }
+        let board = element("merge_board")
+        XCTAssertTrue(board.waitForExistence(timeout: 12), "後半は 2048 型に切り替わる")
+        // 超短縮ではゲームのみの区間が 10 秒しかないので、数回だけ動かす (区間が終わると盤は消える)。
+        // 横向きの iPad では、ドラッグの向きが画面の縦横と入れ替わって届くことがあるので、縦と横の両方で動かす。
+        // 合体したときの演出 (S70) が写るよう、動かした直後に撮る
+        for i in 0..<4 {
+            guard board.exists else { break }
+            if i % 2 == 0 {
+                dragDown(board)
+            } else {
+                dragAcross(board)
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+            shot("52_p_merge_\(i)")
+        }
+        waitFor("ゲームの時間は終わりです", timeout: 15)
+        shot("53_end_game_only")
+    }
+
+    /// 積み上げ型のブロックが、画面の上で実際に動いて描かれることを確かめる。iPadOS 27 で、記録の上ではゲームが進むのに
+    /// 画面が止まって見える (TimelineView の中身が描き直されない) ことがあった (2026-12-17、single_decisions S67)
+    func test4_StackBlockIsRedrawn() {
+        startQuickDevSession(id: "UITEST04")
+        goThroughExplanation()
+        tapButton("開始")
+        answerUntil("計算問題のパートは終わりです", timeout: 30)
+        tapButton("次へ")
+        tapButton("開始")
+        let stack = element("stack_area")
+        XCTAssertTrue(stack.waitForExistence(timeout: 5))
+        stack.tap()  // 最初のタップでブロックが動き出す
+        XCTAssertTrue(waitGone(element("game_guide")), "最初のタップでガイドが消える")
+        Thread.sleep(forTimeInterval: 0.3)
+        let first = XCUIScreen.main.screenshot().pngRepresentation
+        Thread.sleep(forTimeInterval: 0.3)
+        let second = XCUIScreen.main.screenshot().pngRepresentation
+        shot("44_stack_moving")
+        XCTAssertNotEqual(first, second, "積み上げ型のブロックが動いて描かれていない (画面が止まっている)")
+    }
+
+    /// 自己実験の P の 2048 の演出 (single_decisions S69、S70) の見本の動画を撮るための操作 (テストではない)。環境変数 P_MERGE_DEMO が
+    /// あるときだけ動かす (xcodebuild に TEST_RUNNER_P_MERGE_DEMO=1 を付ける)。開発用モードの本番の長さで、計算のみ (3分) に答え、
+    /// ゲームのみの区間の後半の 2048 (90秒) を下と右を中心に動かし続ける。録画は test9 と同じく DEMO_RECORD_START と
+    /// DEMO_RECORD_STOP の間に Mac 側で撮る (シミュレータの録画には音が入らない)
+    func test8_PMergeEffectsDemo() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["P_MERGE_DEMO"] != nil, "見本の動画を撮るときだけ動かす")
+        app.launch()
+        waitFor("実験2 1台版", timeout: 10)
+        app.staticTexts["実験2 1台版"].press(forDuration: 3.5)
+        waitFor("開発用モード: 被験者 ID に DEV_ が付きます", timeout: 5)
+        tapButton("本番の長さ")
+        app.buttons["新しいセッション"].tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("SELF06\n")
+        app.buttons["P (得点なし)"].tap()
+        app.buttons["右"].tap()
+        app.buttons["記録開始"].tap()
+        waitFor("参加者に渡す前に", timeout: 5)
+        goThroughExplanation()
+        tapButton("開始")
+        answerUntil("計算問題のパートは終わりです", timeout: 220)
+        tapButton("次へ")
+        tapButton("開始")
+        // 前半の積み上げ型 (90秒) は触らずに待つ
+        let board = element("merge_board")
+        XCTAssertTrue(board.waitForExistence(timeout: 100), "後半は 2048 型に切り替わる")
+        print("DEMO_RECORD_START")
+        Thread.sleep(forTimeInterval: 2)
+        func drag(_ dx: CGFloat, _ dy: CGFloat) {
+            guard let frame = try? board.snapshot().frame else { return }
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: frame.midX - dx, dy: frame.midY - dy))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX + dx, dy: frame.midY + dy)))
+        }
+        // 下と右を交互に動かし、ときどき左を入れる (角に大きな数を寄せて、合体を続ける)
+        let deadline = Date().addingTimeInterval(80)
+        var i = 0
+        while Date() < deadline, board.exists {
+            switch i % 7 {
+            case 6: drag(-80, 0)
+            case let k where k % 2 == 0: drag(0, 80)
+            default: drag(80, 0)
+            }
+            i += 1
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        Thread.sleep(forTimeInterval: 1)
+        print("DEMO_RECORD_STOP")
+        Thread.sleep(forTimeInterval: 2)
     }
 
     /// 自己実験の S の演出の見本の動画を撮るための操作 (テストではない)。環境変数 SELF_DEMO があるときだけ動かす

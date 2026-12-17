@@ -1,7 +1,8 @@
 // 自己実験 E1 (研究計画 docs/research_plan_2026-12.md 5章、分析計画 docs/analysis_plan_exp2_single_v2.md 3.2、9章) の設定と得点。
 //
 // 1台版の流れはそのままに、次の2つの条件を、被験者 ID が SELF〜 (本番) と SELFPILOT〜 (練習) のときだけ使う。
-// - P (得点なし): いまの1台版と同じ画面
+// - P (得点なし): 計算の画面はいまの1台版と同じ。2026-12-17 から、ゲーム (ゲームのみの区間とポップアップ) に演出と効果音を足す
+//   (下の SelfGameEffectsConfig。ゲームの規則と操作は変えない。同じ日にユーザーが採ると決めた。single_decisions S69、S70)
 // - S (得点あり): 計算のみの区間と自由区間の計算の画面に、得点、連続正答、回をまたいで持ち越すベストスコアを出し、
 //   正解ごとに効果音と演出を付ける (演出は問題とテンキーのまわりだけ。制限時間、速さのボーナス、レベルはない)
 // どちらの条件も、ポップアップの待ち時間を 45〜90 秒にする (研究計画 9章 D-R4)。
@@ -15,7 +16,7 @@ import Foundation
 
 /// 自己実験の条件
 public enum SelfCondition: String, Codable, CaseIterable, Sendable {
-    /// 得点なし (いまの1台版のまま)
+    /// 得点なし (計算の画面はいまの1台版のまま。ゲームには演出を足す)
     case p = "P"
     /// 得点あり
     case s = "S"
@@ -78,6 +79,23 @@ public struct SelfFeedbackConfig: Codable, Equatable, Sendable {
     public static let standard = SelfFeedbackConfig(correctPopMs: 600, milestonePopMs: 1_200, soundVolume: 0.6)
 }
 
+/// P のゲームの演出の設定 (2026-12-17 ユーザーの案、single_decisions S69)。演出の形と音の高さは画面側
+/// (SingleApp/SingleGameViews.swift、SelfScoreSound.swift) に置く。ゲームの規則、速さ、配置、操作は変えない
+public struct SelfGameEffectsConfig: Codable, Equatable, Sendable {
+    /// 足した効果音の大きさ (0〜1)。ゲームのもとの効果音 (sound.volume) とは別に持つ
+    public var soundVolume: Double
+
+    public init(soundVolume: Double) {
+        self.soundVolume = soundVolume
+    }
+
+    public static let standard = SelfGameEffectsConfig(soundVolume: 0.6)
+
+    /// P の回でゲームの演出を使うか (2026-12-17 に採ると決めた)。この1か所で切り替える (使わないなら false)。
+    /// 使わない回の meta.json には game_effects を書き出さない (2026-12-16 の版と同じになる)
+    public static let usedInP = true
+}
+
 /// 自己実験の設定 (meta.json の config_snapshot.self_experiment)
 public struct SelfExperimentConfig: Codable, Equatable, Sendable {
     public var condition: SelfCondition
@@ -90,6 +108,8 @@ public struct SelfExperimentConfig: Codable, Equatable, Sendable {
     /// bestAtStart を求めるのに使った S の回の被験者 ID (作った順ではなく名前の順)
     public var bestSourceIds: [String]
     public var feedback: SelfFeedbackConfig
+    /// ゲームの演出 (P の回だけ。SelfGameEffectsConfig.usedInP が false の版と S の回では nil で、meta.json に書き出さない)
+    public var gameEffects: SelfGameEffectsConfig?
 
     public init(condition: SelfCondition, bestAtStart: SelfBestScores = SelfBestScores(), bestSourceIds: [String] = [],
                 scoredSegments: [SegmentID] = [.focus, .free], score: SelfScoreRule = .standard,
@@ -100,6 +120,7 @@ public struct SelfExperimentConfig: Codable, Equatable, Sendable {
         self.bestAtStart = bestAtStart
         self.bestSourceIds = bestSourceIds
         self.feedback = feedback
+        gameEffects = condition == .p && SelfGameEffectsConfig.usedInP ? .standard : nil
     }
 
     /// この区間で得点を画面に出すか (S の計算のみと自由区間だけ)
@@ -132,6 +153,8 @@ public struct SelfScoreState: Equatable, Sendable {
     public var score = 0
     public var combo = 0
     public var nAnswered = 0
+    /// 正解の数 (S の得点の行に出す。2026-12-17、single_decisions S68)
+    public var nCorrect = 0
 
     public init() {}
 
@@ -143,6 +166,7 @@ public struct SelfScoreState: Equatable, Sendable {
         var bonus = 0
         if correct {
             combo += 1
+            nCorrect += 1
             points = rule.pointsPerCorrect
             if rule.comboStep > 0, combo % rule.comboStep == 0 { bonus = rule.comboBonus }
         } else {

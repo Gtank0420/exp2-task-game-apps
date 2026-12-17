@@ -69,9 +69,11 @@ struct SingleSessionView: View {
         .onAppear {
             // ゲームの効果音 (この参加者の設定。効果音がない版の記録を再開したときは鳴らさない、single_decisions S55)
             GameSound.shared.prepare(config: controller.config.sound)
-            // 自己実験の S の正解の効果音 (S のときだけ鳴らす。P と本番では nil を渡して鳴らさない)
-            SelfScoreSound.shared.prepare(
-                config: controller.config.selfExperiment.flatMap { $0.condition == .s ? $0.feedback : nil })
+            // 自己実験の効果音。S は計算の正解の音、P でゲームの演出を使う回はゲームの節目の音 (single_decisions S69)。
+            // 本番と、ゲームの演出を使わない P では nil を渡して鳴らさない
+            SelfScoreSound.shared.prepare(volume: controller.config.selfExperiment.flatMap {
+                $0.condition == .s ? $0.feedback.soundVolume : $0.gameEffects?.soundVolume
+            })
             // 記録中は画面を消さない
             UIApplication.shared.isIdleTimerDisabled = true
             UIDevice.current.isBatteryMonitoringEnabled = true

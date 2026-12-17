@@ -105,7 +105,7 @@ xcodebuild -project Exp2Task.xcodeproj -scheme Exp2Single \
 .venv/bin/python tools/install_to_ipad.py <バックアップ先> --app single [--renew]
 .venv/bin/python tools/pull_from_ipad.py <保存先> --app single
 
-# 1台版の画面の通し操作 (UI テスト3件、約11分。3件目は自己実験の S の画面)。前回のデータが残っていると結果が変わるので、先にアプリを削除する
+# 1台版の画面の通し操作 (UI テスト5件、約16分。3件目は自己実験の S の画面、4件目はつみあげのブロックが動いて描かれるか、5件目は自己実験の P のゲームの演出)。前回のデータが残っていると結果が変わるので、先にアプリを削除する
 xcrun simctl uninstall $UDID com.ryogashimizu.Exp2Single
 TEST_RUNNER_SCREENSHOT_DIR=<保存先> xcodebuild -project Exp2Task.xcodeproj -scheme Exp2Single \
   -destination "id=$UDID" -derivedDataPath build/DerivedData -only-testing:Exp2SingleUITests test

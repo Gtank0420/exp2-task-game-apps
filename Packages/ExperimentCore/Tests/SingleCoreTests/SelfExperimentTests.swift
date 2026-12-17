@@ -34,6 +34,7 @@ final class SelfExperimentTests: XCTestCase {
         XCTAssertEqual(s.score, 140)
         XCTAssertEqual(s.combo, 5)
         XCTAssertEqual(s.nAnswered, 10)
+        XCTAssertEqual(s.nCorrect, 9, "誤答は正解の数に入れない")
         XCTAssertEqual(SelfScoreState.replay([false, false], rule: rule).score, 0, "誤答は減点しない")
 
         var state = SelfScoreState()
@@ -82,6 +83,20 @@ final class SelfExperimentTests: XCTestCase {
         XCTAssertTrue(c.selfExperiment!.showsScore(in: .free))
         XCTAssertFalse(c.selfExperiment!.showsScore(in: .gameOnly))
         XCTAssertFalse(SelfExperimentConfig(condition: .p).showsScore(in: .focus))
+        // ゲームの演出 (single_decisions S69): P の回だけ。S の回の meta.json には書き出さない
+        XCTAssertNil(c.selfExperiment!.gameEffects)
+        let sJson = String(decoding: try ExperimentJSON.encoder().encode(c), as: UTF8.self)
+        XCTAssertFalse(sJson.contains("game_effects"), "S の回には書き出さない")
+        let p = SingleConfig.selfExperiment(SelfExperimentConfig(condition: .p))
+        XCTAssertEqual(p.selfExperiment!.gameEffects, SelfGameEffectsConfig.usedInP ? .standard : nil)
+        XCTAssertEqual(p.games, SingleConfig.production.games, "ゲームの規則は P でも本番と同じ")
+        let pJson = String(decoding: try ExperimentJSON.encoder().encode(p), as: UTF8.self)
+        XCTAssertEqual(pJson.contains("game_effects"), SelfGameEffectsConfig.usedInP)
+        // ゲームの演出の項目がない版 (2026-12-16) の meta.json も読める
+        let old = try ExperimentJSON.decoder().decode(
+            SingleConfig.self, from: Data(sJson.replacingOccurrences(of: "\"condition\" : \"S\"", with: "\"condition\" : \"P\"").utf8))
+        XCTAssertEqual(old.selfExperiment?.condition, .p)
+        XCTAssertNil(old.selfExperiment?.gameEffects)
         // 開発用の短縮では待ち時間を短くする
         let dev = SingleConfig.dev(shortDurations: true, simulatedParticipant: nil, selfExperiment: SelfExperimentConfig(condition: .s))
         XCTAssertEqual(dev.popup.waitMinMs, SingleConfig.devShortPopupWaitMs.lowerBound)
