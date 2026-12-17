@@ -40,12 +40,13 @@ final class Chime {
     private static func makeTone(format: AVAudioFormat) -> AVAudioPCMBuffer? {
         let rate = format.sampleRate
         let notes: [(freq: Double, seconds: Double)] = [(880, 0.3), (660, 0.45)]
-        let total = AVAudioFrameCount(notes.reduce(0) { $0 + $1.seconds } * rate)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total),
+        // 確保する大きさは、書き込む各音のサンプル数の合計にする (秒で足してから丸めると、小数の誤差で
+        // 足りなくなることがある。いまの2音では足りているが、ゲームの効果音 GameSound で実際に落ちた)
+        let counts = notes.map { Int($0.seconds * rate) }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(counts.reduce(0, +))),
               let data = buffer.floatChannelData?[0] else { return nil }
         var i = 0
-        for note in notes {
-            let n = Int(note.seconds * rate)
+        for (note, n) in zip(notes, counts) {
             for k in 0..<n {
                 let t = Double(k) / rate
                 let attack = min(1, t / 0.01)

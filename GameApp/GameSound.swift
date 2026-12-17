@@ -93,12 +93,15 @@ final class GameSound {
     private static func render(_ effect: Effect, format: AVAudioFormat) -> AVAudioPCMBuffer? {
         let (notes, gain) = notes(effect)
         let rate = format.sampleRate
-        let total = AVAudioFrameCount(notes.reduce(0) { $0 + $1.1 } * rate)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total),
+        // 確保する大きさは、書き込む各音のサンプル数の合計にする。長さの合計を秒で足してから丸めると、
+        // 小数の誤差で1サンプル足りなくなる音があり (stackGrow: 14993 に 14994)、範囲外に書いたうえ
+        // frameLength の設定で例外になってアプリが落ちていた (2026-11-10 の本実験、ゲームのみの区間)
+        let counts = notes.map { Int($0.1 * rate) }
+        let total = counts.reduce(0, +)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(total)),
               let data = buffer.floatChannelData?[0] else { return nil }
         var i = 0
-        for (freq, seconds) in notes {
-            let n = Int(seconds * rate)
+        for ((freq, seconds), n) in zip(notes, counts) {
             for k in 0..<n {
                 let t = Double(k) / rate
                 let attack = min(1, t / 0.005)
