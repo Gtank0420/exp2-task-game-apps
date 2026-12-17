@@ -1,4 +1,4 @@
-"""自己実験 E1 (研究計画 docs/research_plan_2026-12.md 5章) の記録の読み方と確かめ。
+"""自己実験 E1 (研究計画 ../plan/research_plan_2026-12.md 5章) の記録の読み方と確かめ。
 
 アプリ側は Packages/ExperimentCore/Sources/SingleCore/SelfExperiment.swift。1台版の記録の形 (列) は同じで、
 meta.json の config_snapshot.self_experiment に条件 (P / S)、得点の規則、その回の始めのベストスコアが入る
